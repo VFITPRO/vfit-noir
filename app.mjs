@@ -1,8 +1,8 @@
 import { catalog } from './catalog.mjs';
-import { equipment, languages, strings, zones } from './i18n.mjs';
+import { equipment, languages, strings, zones } from './i18n.mjs?v=3';
 import {
   createState, dayIndex, durations, exerciseById, finishSession, focuses, generateRoutine,
-  key, pendingIndex, plan, recordSet, remainingRest, restChoices, routineForDay, startSession, weekNumber,
+  key, localDay, pendingIndex, plan, recordSet, remainingRest, restChoices, routineForDay, startSession, weekNumber,
 } from './model.mjs';
 
 const $ = selector => document.querySelector(selector);
@@ -24,6 +24,22 @@ let returnFocus;
 let dialogMode;
 let commitInFlight = false;
 let lastRest = 0;
+const greetingKey = 'vfit-noir/greeting';
+let greetingName = '';
+try { greetingName = localStorage.getItem(greetingKey) ?? ''; } catch { /* Optional preference. */ }
+
+const iconPaths = {
+  home: '<path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-6h6v6"/>',
+  routine: '<path d="M5 8v8m14-8v8M2 10v4m20-4v4M5 12h14"/>',
+  progress: '<path d="M3 3v18h18M7 16l4-5 4 2 6-7"/>',
+  play: '<path d="m9 5 11 7-11 7z"/>',
+  next: '<path d="m9 6 6 6-6 6"/>',
+  prev: '<path d="m15 6-6 6 6 6"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+};
+const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+  stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name]}</svg>`;
+
 
 function readState() {
   const raw = localStorage.getItem(key);
@@ -60,7 +76,9 @@ const go = page => {
 };
 
 function notify(message) {
-  status.textContent = t(message);
+  status.replaceChildren();
+  if (['logged','finishSaved','personalBest'].includes(message)) status.insertAdjacentHTML('beforeend', icon('check'));
+  status.append(t(message));
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => { status.textContent = ''; }, 3300);
 }
@@ -96,21 +114,48 @@ async function commit(change) {
 
 const action = (label, event, value = '', className = 'text-action', suffix = '') =>
   `<button type="button" class="${className}" data-action="${event}" data-value="${esc(value)}">${textKey(label)}${suffix}</button>`;
-const arrow = ' <span class="arrow" aria-hidden="true">↗</span>';
+const arrow = icon('next');
 const link = (label, page, style = 'text-action', suffix = '') =>
   `<a href="#${page}" class="${style}">${textKey(label)}${suffix}</a>`;
 const empty = label => `<p class="empty">${textKey(label)}</p>`;
 const video = exercise => `<a class="video" href="${esc(exercise.url)}" target="_blank" rel="noopener noreferrer"
-  aria-label="${textKey('video')}, ${esc(local(exercise.names))} (YouTube)">${textKey('video')}</a>`;
+  aria-label="${textKey('video')}, ${esc(local(exercise.names))} (YouTube)">${icon('play')} ${textKey('video')}</a>`;
 const dose = entry => `${entry.sets} × ${entry.amount} ${entry.unit === 'seconds' ? 's' : esc(t('reps').toLocaleLowerCase(locale()))}${entry.side ? ' · ' + esc(t('side')) : ''}`;
 
 function exerciseRows(items) {
-  return `<ul class="list">${items.map(entry => {
+  return `<ol class="list exercise-list">${items.map((entry, index) => {
     const exercise = exerciseById.get(entry.id);
-    return `<li class="list-row"><span class="exercise-label">
+    return `<li class="list-row"><span class="order" aria-hidden="true">${String(index + 1).padStart(2, '0')}</span><span class="exercise-label">
       <strong>${esc(local(exercise.names))}</strong><span class="meta">${dose(entry)} · ${esc(local(equipment[exercise.equipment]))}</span>
       </span>${video(exercise)}</li>`;
-  }).join('')}</ul>`;
+  }).join('')}</ol>`;
+}
+
+function weekActivity(now = new Date()) {
+  const start = localDay(now) - dayIndex(now);
+  const completed = state.history.filter(session => session.complete);
+  const counts = Array(7).fill(0);
+  for (const session of completed) {
+    const day = localDay(new Date(session.finished)) - start;
+    if (day >= 0 && day < counts.length) counts[day]++;
+  }
+  return { counts, total: counts.reduce((total, count) => total + count, 0) };
+}
+
+function weekStrip(counts, today) {
+  return `<ol class="week-strip">${counts.map((count, i) => `<li class="${count ? 'trained' : ''}" ${i === today ? 'aria-current="date"' : ''}>
+    <span class="day-mark" aria-hidden="true">${count ? icon('check') : '·'}</span>
+    <abbr title="${esc(weekday(i))}">${esc(dateLabel(new Date(2024, 0, i + 1), { weekday:'short' }))}</abbr>
+    <span class="sr-only"> ${number(count)} ${textKey('completedSessions').toLocaleLowerCase(locale())}</span>
+    </li>`).join('')}</ol>`;
+}
+
+function estimateMinutes(routine) {
+  if (routine.duration) return routine.duration;
+  const sets = routine.items.reduce((total, entry) => total + entry.sets, 0);
+  const work = routine.items.reduce((total, entry) =>
+    total + entry.sets * entry.amount * (entry.unit === 'seconds' ? 1 : 3) * (entry.side ? 2 : 1), 0);
+  return Math.max(5, 5 * Math.round((300 + work + Math.max(0, sets - 1) * state.rest) / 300));
 }
 
 function home() {
@@ -118,27 +163,42 @@ function home() {
   const day = dayIndex(today);
   const routine = routineForDay(state, day);
   const week = weekNumber(state, today);
+  const activity = weekActivity(today);
+  const hasWorkout = routine.items.length > 0;
+  const greeting = greetingName ? `${t('hello')}, ${greetingName}` : t('welcome');
   return `
-    <div class="hero">
-      <div>
-        <p class="eyebrow">${esc(dateLabel(today, { weekday:'long', day:'numeric', month:'long' }))}</p>
-        <h1>${esc(heading(routine))}</h1>
-        <p class="description">${routine.items.length ? textKey('today') + ' · ' + routine.items.length + ' ' + esc(t('exercises').toLocaleLowerCase(locale())) : textKey(routine.note)}</p>
-      </div>
-      <aside class="programme" aria-label="${textKey('programme')}">
-        <p class="kicker muted">${textKey(week > 8 ? 'cycleDone' : 'week')}</p>
-        <p class="numeral">${String(Math.min(week, 8)).padStart(2, '0')} <span>/ 08</span></p>
-        <div class="week-marks" aria-hidden="true">${Array.from({ length: 8 }, (_, i) => `<span class="${i < week ? 'on' : ''}"></span>`).join('')}</div>
-      </aside>
+    <div class="edition-line">
+      <span>${esc(dateLabel(today, { weekday:'long', day:'numeric', month:'long' }))}</span>
+      <button type="button" class="plain-btn greeting" data-action="profile" aria-label="${textKey('greetingName')}">${esc(greeting)}${icon('next')}</button>
     </div>
-    <div class="home-body">
-      <div>${routine.items.length ? exerciseRows(routine.items) : (day === 2 ? action('catalog','catalog') : '')}</div>
-      <div class="quick">
-        ${state.active ? link('resume','workout','btn') : routine.items.length ? action('start','start-day',day,'btn') : ''}
-        ${link('weekView','routine','text-action',arrow)}
-        ${action('create','create','','text-action',arrow)}
+    <section class="hero editorial hero-with-portrait">
+      <div class="hero-copy">
+        <p class="eyebrow">${textKey(hasWorkout ? 'today' : 'todayPlan')}</p>
+        <h1>${esc(heading(routine))}</h1>
+        ${hasWorkout ? `<dl class="facts">
+          <div><dt>${textKey('exercises')}</dt><dd>${number(routine.items.length)}</dd></div>
+          <div><dt>${textKey('durationEstimate')}</dt><dd>≈ ${number(estimateMinutes(routine))} <small>min</small></dd></div>
+          </dl>` : `<p class="description">${textKey(routine.note)}</p>`}
+        ${state.active ? link('resume','workout','btn',arrow) : hasWorkout ? action('start','start-day',day,'btn',arrow) : ''}
       </div>
-    </div>`;
+      <figure class="hero-portrait">
+        <img src="./assets/noir-portada.webp" width="2048" height="1536" alt="" fetchpriority="high" decoding="async">
+      </figure>
+      <aside class="programme" aria-label="${textKey('programme')}">
+        <p class="kicker">${textKey(week > 8 ? 'cycleDone' : 'week')}</p>
+        <p class="numeral">${String(Math.min(week, 8)).padStart(2, '0')}<small> / 08</small></p>
+        <div class="week-marks" aria-hidden="true">${Array.from({ length: 8 }, (_, i) => `<span class="${i < week ? 'on' : ''}"></span>`).join('')}</div>
+        <div class="weekly">
+          <p><strong>${number(activity.total)}</strong> ${textKey('completedSessions').toLocaleLowerCase(locale())}</p>
+          ${weekStrip(activity.counts, day)}
+        </div>
+        ${link('weekView','routine','text-action',arrow)}
+      </aside>
+    </section>
+    <section class="home-body">
+      <div class="section-line"><h2>${textKey(hasWorkout ? 'exercises' : 'routine')}</h2>${action('create','create','','text-action',arrow)}</div>
+      ${hasWorkout ? exerciseRows(routine.items) : (day === 2 ? action('catalog','catalog') : link('weekView','routine','text-action',arrow))}
+    </section>`;
 }
 
 function weekView(openDay = dayIndex()) {
@@ -165,9 +225,14 @@ function weekView(openDay = dayIndex()) {
     </section>`;
 }
 
+const exerciseStep = (index, label, direction) =>
+  `<button type="button" class="plain-btn step-btn" data-action="exercise" data-value="${index}" aria-label="${textKey(label)}">${icon(direction)}</button>`;
+
 function workout() {
   const session = state.active;
   const { index, items } = session;
+  const loggedSets = items.reduce((total, item) => total + item.logs.length, 0);
+  const totalSets = items.reduce((total, item) => total + item.sets, 0);
   const entry = items[index];
   const exercise = exerciseById.get(entry.id);
   const done = pendingIndex(session) === -1;
@@ -176,30 +241,45 @@ function workout() {
   const later = items.findIndex((other, i) => i > index && other.logs.length < other.sets);
   const next = later >= 0 ? later : items.findIndex((other, i) => i < index && other.logs.length < other.sets);
   if (done) return `
-    <p class="eyebrow">${esc(heading(session))}</p><h1>${textKey('completed')}</h1>
-    <div class="fields">${action('finish','finish','','btn')}</div>`;
+    <section class="workout-finish">
+      <span class="finish-mark">${icon('check')}</span>
+      <p class="eyebrow">${esc(heading(session))}</p><h1>${textKey('completed')}</h1>
+      <p class="meta">${number(loggedSets)} ${textKey('seriesLogged').toLocaleLowerCase(locale())}</p>
+      <div class="fields">${action('finish','finish','','btn',arrow)}</div>
+    </section>`;
   return `
     <div class="workout">
-      <div>
-        <p class="eyebrow">${esc(heading(session))} · ${index + 1}/${items.length}</p>
+      <div class="exercise-focus">
+        <div class="session-progress">
+          <p class="eyebrow">${esc(heading(session))}</p>
+          <p class="meta">${number(loggedSets)} / ${number(totalSets)} ${textKey('sets').toLocaleLowerCase(locale())}</p>
+          <progress value="${loggedSets}" max="${totalSets}" aria-label="${textKey('progress')}"></progress>
+        </div>
+        <div class="exercise-step">
+          ${index > 0 ? exerciseStep(index - 1, 'previousExercise', 'prev') : '<span></span>'}
+          <span>${textKey('exercise')} ${index + 1} / ${items.length}</span>
+          ${index < items.length - 1 ? exerciseStep(index + 1, 'next', 'next') : '<span></span>'}
+        </div>
         <h1 id="current-exercise" tabindex="-1">${esc(local(exercise.names))}</h1>
-        <p class="meta">${dose(entry)} · ${esc(local(equipment[exercise.equipment]))}</p>
-        ${video(exercise)}
+        <p class="muscle">${esc(local(zones[exercise.zone]))} <span>·</span> ${esc(local(equipment[exercise.equipment]))}</p>
+        <div class="exercise-intro"><span class="meta">${dose(entry)}</span>${video(exercise)}</div>
         ${entry.logs.length < entry.sets ? `
         <form id="series" data-index="${index}">
-          <p class="goal"><strong>${textKey('set')} ${entry.logs.length + 1}/${entry.sets}</strong></p>
+          <p class="goal"><strong>${textKey('set')} ${entry.logs.length + 1} / ${entry.sets}</strong>
+            <span class="set-marks" aria-hidden="true">${Array.from({ length: entry.sets }, (_, i) => `<i class="${i < entry.logs.length ? 'done' : i === entry.logs.length ? 'active' : ''}"></i>`).join('')}</span>
+          </p>
           <div class="fields">
             <label class="field">${textKey(entry.unit)}<input name="amount" type="number" inputmode="numeric" min="1" max="${entry.unit === 'seconds' ? 3600 : 999}" step="1" required value="${entry.amount}"></label>
             ${hasWeight ? `<label class="field">${textKey('weight')}<input name="weight" type="number" inputmode="decimal" min="0" max="1000" step="0.01"
               value="${recent ?? ''}" placeholder="0"></label>` : ''}
           </div>
-          <button type="submit" class="btn">${textKey('record')}</button>
+          <button type="submit" class="btn record-btn">${icon('check')}${textKey('record')}</button>
         </form>` : `<p class="empty">${textKey('complete')}</p>`}
         ${hasWeight && recent !== undefined ? `<p class="meta">${textKey('lastWeight')} · ${number(recent)} kg</p>` : ''}
         <p class="meta">${textKey('effort')}</p>
       </div>
       <aside>
-        <div class="timer">
+        <div class="timer ${session.deadline ? 'has-deadline' : ''}">
           <p class="kicker muted">${textKey('restTimer')}</p>
           <p id="clock" class="clock" role="timer" aria-label="${textKey('restTimer')}"></p>
           <div class="actions">${session.deadline ? action('skipRest','skip-rest') + action('addRest','add-rest') : ''}</div>
@@ -231,37 +311,71 @@ function paintClock() {
   const elapsed = state.active.deadline && !seconds;
   const display = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   if (clock.textContent !== display) clock.textContent = display;
-  clock.setAttribute('aria-label', elapsed ? t('restReady') : t('restTimer'));
+  const timer = clock.closest('.timer');
+  const label = elapsed ? 'restReady' : 'restTimer';
+  if (clock.getAttribute('aria-label') !== t(label)) clock.setAttribute('aria-label', t(label));
+  if (timer.firstElementChild.textContent !== t(label)) timer.firstElementChild.textContent = t(label);
+  timer.classList.toggle('counting', seconds > 0);
   if (lastRest > 0 && elapsed) notify('restReady');
   lastRest = seconds;
+}
+
+function loadTrend(weights) {
+  const history = weights.series.slice(-8);
+  if (history.length < 2) return '';
+  const low = Math.min(...history);
+  const span = Math.max(1, Math.max(...history) - low);
+  const points = history.map((weight, i) => [
+    (4 + 112 * i / (history.length - 1)).toFixed(2), (36 - 28 * (weight - low) / span).toFixed(2),
+  ]);
+  const [x,y] = points.at(-1);
+  return `<svg class="load-trend" viewBox="0 0 120 44" role="img"
+    aria-label="${textKey('recentWeights')} · ${esc(history.map(number).join(' → '))} kg">
+    <path d="M 4 40 H 116" class="chart-axis"/><polyline points="${points.map(point => point.join(',')).join(' ')}"/>
+    <circle cx="${x}" cy="${y}" r="2.5"/></svg>`;
 }
 
 function progress() {
   const loads = new Map();
   let setCount = 0;
+  let volume = 0;
+  const activity = weekActivity();
+  const completed = state.history.filter(session => session.complete).length;
   for (const session of [...state.history].reverse()) {
     const perSession = new Map();
     for (const entry of session.items) {
       setCount += entry.logs.length;
       for (const log of entry.logs) {
         if (log.weight === null || log.weight <= 0) continue;
+        if (entry.unit === 'reps') volume += log.weight * log.amount;
         perSession.set(entry.id, Math.max(perSession.get(entry.id) ?? 0, log.weight));
       }
     }
     for (const [id, weight] of perSession) {
       const previous = loads.get(id);
-      loads.set(id, { first: previous?.first ?? weight, last: weight, best: Math.max(previous?.best ?? 0, weight) });
+      if (previous) {
+        previous.last = weight;
+        previous.best = Math.max(previous.best, weight);
+        previous.series.push(weight);
+      } else loads.set(id, { first: weight, last: weight, best: weight, series: [weight] });
     }
   }
   return `
     <div class="heading-row"><h1>${textKey('progress')}</h1>${state.active ? link('resume','workout','btn secondary') : ''}</div>
-    <div class="stats"><div class="stat"><strong>${number(state.history.length)}</strong><span class="meta">${textKey('sessions')}</span></div>
-      <div class="stat"><strong>${number(setCount)}</strong><span class="meta">${textKey('seriesLogged')}</span></div></div>
+    <div class="stats">
+      <div class="stat"><strong>${number(completed)}</strong><span class="meta">${textKey('completedSessions')}</span></div>
+      <div class="stat"><strong>${number(setCount)}</strong><span class="meta">${textKey('seriesLogged')}</span></div>
+      ${volume > 0 ? `<div class="stat"><strong>${number(volume)} <small>kg</small></strong><span class="meta">${textKey('recordedVolume')}</span></div>` : ''}
+    </div>
+    <section class="consistency"><div><h2>${textKey('weeklyConsistency')}</h2>
+      <p class="meta">${number(activity.total)} ${textKey('completedSessions').toLocaleLowerCase(locale())}</p></div>
+      ${weekStrip(activity.counts, dayIndex())}
+    </section>
     <section class="after"><h2 class="rule-heading">${textKey('loadProgress')}</h2>
       ${loads.size ? `<ul class="list">${[...loads].map(([id, weights]) => `<li class="list-row">
         <span class="exercise-label"><strong>${esc(nameOf(id))}</strong>
           <span class="meta">${textKey('firstLoad')} ${number(weights.first)} kg · ${textKey('recentLoad')} ${number(weights.last)} kg</span></span>
-        <span class="meta">${textKey('bestLoad')} <strong>${number(weights.best)} kg</strong></span></li>`).join('')}</ul>` : empty('noLoads')}
+        <div class="record-line">${loadTrend(weights)}<span class="meta">${textKey('bestLoad')} <strong>${number(weights.best)} kg</strong></span></div></li>`).join('')}</ul>` : empty('noLoads')}
     </section>
     <section><h2 class="rule-heading">${textKey('history')}</h2>${state.history.length ? state.history.map(session => `
       <details><summary><span><strong>${esc(heading(session))}</strong><br>
@@ -276,12 +390,12 @@ function progress() {
 function render(focus = false, day = dayIndex()) {
   const page = route();
   document.documentElement.lang = state.lang;
+  document.body.dataset.page = page;
   language.value = state.lang;
   language.setAttribute('aria-label', t('language'));
-  $('#motto').textContent = t('motto');
   $('#nav').setAttribute('aria-label', t('nav'));
   $('#nav').innerHTML = ['home','routine','progress'].map(name =>
-    `<a href="#${name}" ${page === name || (page === 'workout' && name === 'routine') ? 'aria-current="page"' : ''}>${textKey(name)}</a>`).join('');
+    `<a href="#${name}" ${page === name || (page === 'workout' && name === 'routine') ? 'aria-current="page"' : ''}>${icon(name)}<span>${textKey(name)}</span></a>`).join('');
   if (page === 'workout' && !state.active) {
     history.replaceState(null, '', '#home');
     return render(focus);
@@ -409,6 +523,11 @@ async function finish() {
 }
 
 const actions = {
+  profile: () => openDialog('profile','greetingName', `
+    <form id="profile">
+      <label class="field">${textKey('firstName')}<input name="name" maxlength="35" autocomplete="given-name" value="${esc(greetingName)}" autofocus></label>
+      <div class="fields"><button type="submit" class="btn">${textKey('savePreference')}</button></div>
+    </form>`),
   catalog: () => openCatalog(),
   create: createWizard,
   close: () => dialog.close(),
@@ -501,6 +620,18 @@ document.addEventListener('submit', async event => {
   const form = event.target;
   const data = new FormData(form);
   event.preventDefault();
+  if (form.id === 'profile') {
+    try {
+      const value = String(data.get('name') ?? '').trim().slice(0,35);
+      if (value) localStorage.setItem(greetingKey, value);
+      else localStorage.removeItem(greetingKey);
+      greetingName = value;
+      dialog.close();
+      render();
+      $('.greeting')?.focus();
+    } catch { notify('storageError'); }
+    return;
+  }
   if (form.id === 'wizard') {
     const focus = data.get('focus');
     const duration = Number(data.get('duration'));
@@ -534,11 +665,25 @@ document.addEventListener('submit', async event => {
   }
   if (form.id === 'series') {
     const input = { amount:Number(data.get('amount')), weight:data.get('weight') ? Number(data.get('weight')) : null };
-    if (await commit(next => recordSet(next, Number(form.dataset.index), input))) {
+    const index = Number(form.dataset.index);
+    let isRecord = false;
+    if (await commit(next => {
+      if (input.weight > 0) {
+        const id = next.active?.items[index]?.id;
+        let best = 0;
+        for (const session of [next.active, ...next.history]) {
+          for (const entry of session?.items ?? []) {
+            if (entry.id === id) for (const log of entry.logs) best = Math.max(best, log.weight ?? 0);
+          }
+        }
+        isRecord = best > 0 && input.weight > best;
+      }
+      return recordSet(next, index, input);
+    })) {
       render();
       const focus = $('#current-exercise') ?? $('[data-action="finish"]');
       focus?.focus({ preventScroll:true });
-      notify('logged');
+      notify(isRecord ? 'personalBest' : 'logged');
     }
   }
 });
@@ -582,5 +727,5 @@ setInterval(paintClock, 250);
 render();
 if (storageIssue) notify('storageError');
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-  navigator.serviceWorker.register('./sw.js').catch(error => console.warn('VFIT NOIR offline cache:', error));
+  navigator.serviceWorker.register('./sw.js', { updateViaCache:'none' }).catch(error => console.warn('VFIT NOIR offline cache:', error));
 }
