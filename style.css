@@ -286,7 +286,13 @@ legend { font-family: var(--serif); font-size: 1.46rem; margin-bottom: .5rem }
 @media (max-width: 740px) {
   .hero-with-portrait { grid-template-columns: minmax(0, 1fr); gap: .75rem }
   .hero-with-portrait h1 { font-size: clamp(3rem, 10.1vw, 5rem) }
-  .hero-portrait { min-height: 0; aspect-ratio: 16 / 10 }
+  .hero-portrait { width: 100%; min-height: 0 }
+  .hero-portrait img {
+    display: block;
+    position: static;
+    height: auto;
+    aspect-ratio: 16 / 10;
+  }
   .hero-with-portrait .programme {
     grid-template-columns: minmax(68px, .7fr) minmax(0, 1.2fr);
     gap: .25rem .9rem;
