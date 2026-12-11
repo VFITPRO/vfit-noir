@@ -144,7 +144,7 @@ progress::-moz-progress-bar { background-color: var(--champagne) }
 #series { border-top: 1px solid var(--line); margin-bottom: .78rem }
 .fields { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .85rem }
 .field { display: flex; flex-direction: column; gap: .35rem; min-width: 0; color: var(--muted); font-size: .82rem }
-input, .field select { min-height: 46px; border: 1px solid var(--line); border-radius: 0; padding: .55rem .65rem; background: var(--surface); color: var(--ink); max-width: 100%; font-size: 1rem }
+input, .field select { min-height: 46px; border: 1px solid var(--line); border-radius: .875rem; padding: .55rem .65rem; background: var(--surface); color: var(--ink); max-width: 100%; font-size: 1rem }
 #series .field { flex: 1 1 110px; max-width: 200px }
 #series input { width: 100%; font-size: 1.3rem; font-variant-numeric: tabular-nums }
 .goal { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin: .9rem 0 0; font-size: .9rem }
@@ -301,3 +301,8 @@ legend { font-family: var(--serif); font-size: 1.46rem; margin-bottom: .5rem }
   .hero-with-portrait .programme .weekly { grid-column: 2; grid-row: 1 / span 3; padding-inline-start: .7rem }
   .hero-with-portrait .programme .text-action { grid-column: 1 / -1; grid-row: 4 }
 }
+
+.programme, .hero-portrait, dialog { border-radius: 1.5rem }
+.timer { border-radius: 1.125rem }
+.btn, .step-btn, .pill span, #status:not(:empty) { border-radius: 999px }
+.finish-mark { border-radius: 50% }

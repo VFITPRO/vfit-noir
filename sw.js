@@ -1,7 +1,7 @@
 const prefix = 'vfit-noir-' + self.registration.scope + '-';
-const cacheName = prefix + '4';
+const cacheName = prefix + '5';
 const appFiles = [
-  './', './index.html', './style.css?v=4', './app.mjs?v=3', './model.mjs', './catalog.mjs',
+  './', './index.html', './style.css?v=5', './app.mjs?v=3', './model.mjs', './catalog.mjs',
   './i18n.mjs?v=3', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
   './assets/noir-portada.webp',
 ];
